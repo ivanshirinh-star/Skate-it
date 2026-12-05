@@ -71,7 +71,7 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
     <label class="chk">Sensibilidad
       <select id="sens"><option value="alta">Alta</option><option value="media">Media</option><option value="baja">Baja</option></select>
     </label>
-    <p class="small">Sujeta el móvil en horizontal, pantalla hacia arriba. No hace falta lanzarlo: dale un giro rápido con la muñeca, o lánzalo bajito sobre una cama. El giro sobre el eje largo es el flip y el giro plano es el shuvit. Usa funda y úsalo bajo tu responsabilidad.</p>
+    <p class="small">Sujeta el móvil en horizontal, pantalla hacia arriba. No hace falta lanzarlo: dale un giro rápido con la muñeca, o lánzalo bajito sobre una cama. El giro sobre el eje largo es el flip y el giro plano es el shuvit. Cada giro suma puntos, en cualquier eje. Tiene que caer con la pantalla hacia arriba: si cae boca abajo, pierdes todos los puntos. Usa funda y úsalo bajo tu responsabilidad.</p>
   </footer>
 </div>
 
@@ -143,35 +143,71 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
       o2.connect(g2);g2.connect(c.destination);o2.start(t+0.05);o2.stop(t+0.5);
     }catch(e){}
   }
+  var gesturePts=0,pathDeg=0,lastTick=0,faceDown=false,downT=0,lastZ=9.8;
   function addPts(p){st.score+=p;if(st.score>st.best){st.best=st.score;try{localStorage.setItem('fp_best',st.best)}catch(e){}}}
+  function tick(){
+    var c=ctx();if(!c)return;
+    var n=performance.now();if(n-lastTick<90)return;lastTick=n;
+    try{var t=c.currentTime,o=c.createOscillator(),g=c.createGain();
+      o.type='square';o.frequency.value=1400;
+      g.gain.setValueAtTime(0.1,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.04);
+      o.connect(g);g.connect(c.destination);o.start(t);o.stop(t+0.05)}catch(e){}
+  }
+  function sad(){
+    var c=ctx();if(!c)return;
+    try{var t=c.currentTime,o=c.createOscillator(),g=c.createGain();
+      o.type='sawtooth';o.frequency.setValueAtTime(320,t);o.frequency.exponentialRampToValueAtTime(70,t+0.55);
+      g.gain.setValueAtTime(0.3,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.6);
+      o.connect(g);g.connect(c.destination);o.start(t);o.stop(t+0.65)}catch(e){}
+  }
 
   function land(f,s,bail){
+    var gp=gesturePts;gesturePts=0;
+    var suf=gp?' (+'+gp+' por el giro)':'';
     var name=bail?'Sin truco':nameFor(f,s);
     $('result').textContent=name;
     animate(f,s);
     if(bail||(f===0&&s===0)){
       try{navigator.vibrate&&navigator.vibrate([60,40,60])}catch(e){}
-      if(st.reto)st.streak=0;
-      setStatus(bail?'Giro raro. Gira más plano.':'No he visto ningún giro.','bad');
+      setStatus('Giro suelto, sin truco completo.'+(gp?' +'+gp+' puntos.':''),gp?'ok':'bad');
       render();return;
     }
     try{navigator.vibrate&&navigator.vibrate(30)}catch(e){}
     var cx=Math.abs(f)*2+s+1,T=st.target,p;
     if(!st.reto){
       p=cx*5;addPts(p);pop(0);
-      setStatus('Has hecho un '+name+'. +'+p+' puntos.','ok');
+      setStatus('Has hecho un '+name+'. +'+p+' puntos'+suf+'.','ok');
     }else if(f===T.f&&s===T.s){
       st.streak++;
       p=Math.round(cx*10*(1+(st.streak-1)*0.25));addPts(p);pop(st.streak);
-      setStatus('¡Clavado! +'+p+' puntos.','ok');
+      setStatus('¡Clavado! +'+p+' puntos'+suf+'.','ok');
       setTimeout(pickTarget,1400);
     }else if(Math.abs(f)===Math.abs(T.f)&&s===T.s){
       st.streak=0;p=cx*5;addPts(p);pop(0);
-      setStatus('Casi: ha salido un '+name+'. +'+p+'. Prueba "Invertir sentido".','bad');
+      setStatus('Casi: ha salido un '+name+'. +'+p+suf+'. Prueba "Invertir sentido".','bad');
     }else{
       st.streak=0;p=cx*2;addPts(p);pop(0);
-      setStatus('Eso ha sido un '+name+'. Querías '+T.n+'. +'+p+'.','bad');
+      setStatus('Eso ha sido un '+name+'. Querías '+T.n+'. +'+p+suf+'.','bad');
     }
+    render();
+  }
+  function landPitch(v,ap){
+    var gp=gesturePts;gesturePts=0;
+    var n=Math.max(1,Math.floor(ap/360+0.62)),name=(v>0?'Frontflip':'Backflip')+(n>1?' x'+n:'');
+    var p=n*15;addPts(p);pop(0);
+    $('result').textContent=name;animate(v>0?n:-n,0);
+    try{navigator.vibrate&&navigator.vibrate(30)}catch(e){}
+    setStatus('Has hecho un '+name+'. +'+p+' puntos'+(gp?' (+'+gp+' por el giro)':'')+'.','ok');
+    render();
+  }
+  var ZS=(typeof DeviceMotionEvent!=='undefined'&&typeof DeviceMotionEvent.requestPermission==='function')?-1:1;
+  function loseAll(){
+    var lost=st.score;
+    $('result').textContent='Caída';
+    if(lost<=0){setStatus('Ha caído boca abajo.','bad');return}
+    st.score=0;st.streak=0;sad();
+    try{navigator.vibrate&&navigator.vibrate([200,80,200])}catch(e){}
+    setStatus('¡Ha caído boca abajo! Pierdes '+lost+' puntos.','bad');
     render();
   }
 
@@ -188,27 +224,43 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
     var g=r.gamma||0,al=r.alpha||0,be=r.beta||0;
     var sp=Math.sqrt(g*g+al*al+be*be);
     var dt=tl?Math.min(0.05,(now-tl)/1000):0;tl=now;
+    var ac=e.accelerationIncludingGravity;
+    if(ac&&ac.z!=null){
+      lastZ=ac.z*ZS;
+      if(faceDown){if(lastZ>3)faceDown=false;downT=0}
+      else if(lastZ<-6&&sp<40&&!moving){
+        downT+=dt;
+        if(downT>0.25){faceDown=true;downT=0;cool=now+700;loseAll()}
+      }else downT=0;
+    }
     if(now-lastDbg>120){lastDbg=now;$('dbg').textContent='Giro ahora: '+Math.round(sp)+' °/s (se activa a partir de '+SENS[sens]+')'}
     buf.push({g:g*dt,a:al*dt,b:be*dt});if(buf.length>6)buf.shift();
     if(!moving){
       if(now<cool)return;
       if(sp>SENS[sens]){
-        moving=true;t0=now;calm=0;roll=yaw=pit=0;
+        moving=true;t0=now;calm=0;roll=yaw=pit=0;pathDeg=0;gesturePts=0;
         buf.forEach(function(x){roll+=x.g;yaw+=x.a;pit+=x.b});
         setStatus('Girando...');
       }
       return;
     }
     roll+=g*dt;yaw+=al*dt;pit+=be*dt;
+    pathDeg+=sp*dt;
+    while(pathDeg>=30){pathDeg-=30;gesturePts++;addPts(1);tick();render()}
     calm=sp<50?calm+dt:0;
     if(calm>0.15||now-t0>2000){
       moving=false;cool=now+700;
+      if(lastZ<-5&&!faceDown){faceDown=true;gesturePts=0;loseAll();return}
       var ar=Math.abs(roll),ay=Math.abs(yaw),ap=Math.abs(pit);
-      if(Math.max(ar,ay,ap)<110){$('deg').textContent='Último giro: '+Math.round(Math.max(ar,ay,ap))+'° (muy corto)';setStatus('Giro demasiado corto. Gira más fuerte.','bad');return;}
+      if(Math.max(ar,ay,ap)<110){
+        $('deg').textContent='Último giro: '+Math.round(Math.max(ar,ay,ap))+'° (muy corto)';
+        setStatus('Giro corto.'+(gesturePts?' +'+gesturePts+' puntos.':''),gesturePts?'ok':'bad');
+        gesturePts=0;render();return;
+      }
       var sign=st.invert?-1:1;
-      var bail=ap>200&&ap>ar+90&&ap>ay+90;
-      $('deg').textContent='Último giro: flip '+Math.round(roll*sign)+'°, shuvit '+Math.round(ay)+'°';
-      land(turns(roll*sign,false),Math.abs(turns(yaw,true)),bail);
+      $('deg').textContent='Último giro: flip '+Math.round(roll*sign)+'°, shuvit '+Math.round(ay)+'°, frontal '+Math.round(ap)+'°';
+      if(ap>200&&ap>ar+90&&ap>ay+90) landPitch(pit,ap);
+      else land(turns(roll*sign,false),Math.abs(turns(yaw,true)),false);
     }
   }
 
