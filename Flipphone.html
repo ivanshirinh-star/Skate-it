@@ -71,7 +71,7 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
     <label class="chk">Sensibilidad
       <select id="sens"><option value="alta">Alta</option><option value="media">Media</option><option value="baja">Baja</option></select>
     </label>
-    <p class="small">Sujeta el móvil en horizontal, pantalla hacia arriba. No hace falta lanzarlo: dale un giro rápido con la muñeca, o lánzalo bajito sobre una cama. El giro sobre el eje largo es el flip y el giro plano es el shuvit. Cada giro suma puntos, en cualquier eje. Tiene que caer con la pantalla hacia arriba: si cae boca abajo, pierdes todos los puntos. Usa funda y úsalo bajo tu responsabilidad.</p>
+    <p class="small">Sujeta el móvil en horizontal, pantalla hacia arriba. No hace falta lanzarlo: dale un giro rápido con la muñeca, o lánzalo bajito sobre una cama. El giro sobre el eje largo es el flip y el giro plano es el shuvit. Cada giro suma puntos, en cualquier eje. Solo se considera caída boca abajo si la pantalla recibe un toque en el medio segundo siguiente al giro. Entonces pierdes todos los puntos. Usa funda y úsalo bajo tu responsabilidad.</p>
   </footer>
 </div>
 
@@ -143,7 +143,7 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
       o2.connect(g2);g2.connect(c.destination);o2.start(t+0.05);o2.stop(t+0.5);
     }catch(e){}
   }
-  var gesturePts=0,pathDeg=0,lastTick=0,faceDown=false,downT=0,lastZ=9.8;
+  var gesturePts=0,pathDeg=0,lastTick=0,lastEnd=-1e9,lastPalm=0,dead=false;
   function addPts(p){st.score+=p;if(st.score>st.best){st.best=st.score;try{localStorage.setItem('fp_best',st.best)}catch(e){}}}
   function tick(){
     var c=ctx();if(!c)return;
@@ -200,7 +200,6 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
     setStatus('Has hecho un '+name+'. +'+p+' puntos'+(gp?' (+'+gp+' por el giro)':'')+'.','ok');
     render();
   }
-  var ZS=(typeof DeviceMotionEvent!=='undefined'&&typeof DeviceMotionEvent.requestPermission==='function')?-1:1;
   function loseAll(){
     var lost=st.score;
     $('result').textContent='Caída';
@@ -224,21 +223,12 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
     var g=r.gamma||0,al=r.alpha||0,be=r.beta||0;
     var sp=Math.sqrt(g*g+al*al+be*be);
     var dt=tl?Math.min(0.05,(now-tl)/1000):0;tl=now;
-    var ac=e.accelerationIncludingGravity;
-    if(ac&&ac.z!=null){
-      lastZ=ac.z*ZS;
-      if(faceDown){if(lastZ>3)faceDown=false;downT=0}
-      else if(lastZ<-6&&sp<40&&!moving){
-        downT+=dt;
-        if(downT>0.25){faceDown=true;downT=0;cool=now+700;loseAll()}
-      }else downT=0;
-    }
     if(now-lastDbg>120){lastDbg=now;$('dbg').textContent='Giro ahora: '+Math.round(sp)+' °/s (se activa a partir de '+SENS[sens]+')'}
     buf.push({g:g*dt,a:al*dt,b:be*dt});if(buf.length>6)buf.shift();
     if(!moving){
       if(now<cool)return;
       if(sp>SENS[sens]){
-        moving=true;t0=now;calm=0;roll=yaw=pit=0;pathDeg=0;gesturePts=0;
+        moving=true;t0=now;calm=0;roll=yaw=pit=0;pathDeg=0;gesturePts=0;dead=false;
         buf.forEach(function(x){roll+=x.g;yaw+=x.a;pit+=x.b});
         setStatus('Girando...');
       }
@@ -246,11 +236,12 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
     }
     roll+=g*dt;yaw+=al*dt;pit+=be*dt;
     pathDeg+=sp*dt;
-    while(pathDeg>=30){pathDeg-=30;gesturePts++;addPts(1);tick();render()}
+    while(pathDeg>=30){pathDeg-=30;if(!dead){gesturePts++;addPts(1);tick();render()}}
     calm=sp<50?calm+dt:0;
     if(calm>0.15||now-t0>2000){
       moving=false;cool=now+700;
-      if(lastZ<-5&&!faceDown){faceDown=true;gesturePts=0;loseAll();return}
+      lastEnd=now;
+      if(dead){dead=false;gesturePts=0;return}
       var ar=Math.abs(roll),ay=Math.abs(yaw),ap=Math.abs(pit);
       if(Math.max(ar,ay,ap)<110){
         $('deg').textContent='Último giro: '+Math.round(Math.max(ar,ay,ap))+'° (muy corto)';
@@ -263,6 +254,23 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
       else land(turns(roll*sign,false),Math.abs(turns(yaw,true)),false);
     }
   }
+
+  /* La palma toca la pantalla en el medio segundo siguiente al giro: pierdes los puntos. */
+  function palm(ev){
+    if(!st.armed)return;
+    var now=performance.now();
+    var inGesture=moving&&now-t0>150&&calm>0,justEnded=now-lastEnd<500;
+    if(!inGesture&&!justEnded)return;
+    if(now-lastPalm<300)return;
+    var tg=ev.target,t=(ev.touches&&ev.touches[0])||ev;
+    var big=(t.radiusX||0)>18||(t.radiusY||0)>18||(ev.touches&&ev.touches.length>1)||(t.width||0)>36;
+    if(tg&&tg.closest&&tg.closest('button,select,label,input')&&!big)return;
+    lastPalm=now;lastEnd=-1e9;cool=now+1000;
+    if(moving){dead=true;gesturePts=0}
+    loseAll();
+  }
+  document.addEventListener('touchstart',palm,{passive:true,capture:true});
+  document.addEventListener('pointerdown',function(ev){if(ev.pointerType==='touch')palm(ev)},true);
 
   var gotData=false;
   $('enable').addEventListener('click',function(){
