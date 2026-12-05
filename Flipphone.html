@@ -31,6 +31,7 @@ button:active{transform:translateY(1px)}
 .chips button{font-size:16px;padding:8px 10px;min-height:42px;background:var(--yellow-deep)}
 .small{font-size:16px;color:var(--ink-soft);margin:0;line-height:1.3;max-width:62ch}
 label.chk{display:flex;align-items:center;gap:8px;font-weight:700;font-size:17px;cursor:pointer;min-height:44px}
+select{font:inherit;font-weight:700;font-size:17px;background:var(--yellow-deep);color:var(--ink);border:3px solid var(--ink);border-radius:8px;padding:6px 8px}
 label.chk input{width:22px;height:22px;accent-color:var(--ink)}
 h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
 [hidden]{display:none!important}
@@ -45,13 +46,16 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
       <div class="stat"><b id="best">0</b><span>Récord</span></div>
     </div>
   </header>
+
   <main>
     <div class="tag" id="tag">Truco a clavar</div>
     <h1 id="trick">Kickflip</h1>
     <div class="stage"><div class="phone" id="phone"></div></div>
     <div class="result" id="result"></div>
-    <p class="status" id="status">Activa los sensores y lanza el móvil.</p>
+    <p class="status" id="status">Activa los sensores y gira el móvil.</p>
+    <div class="small" id="dbg"></div>
   </main>
+
   <footer>
     <div class="row">
       <button class="primary" id="enable">Activar sensores</button>
@@ -63,7 +67,10 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
       <div class="chips" id="chips"></div>
     </div>
     <label class="chk"><input type="checkbox" id="invert"> Invertir sentido (kickflip / heelflip)</label>
-    <p class="small">Sujeta el móvil en horizontal, pantalla hacia arriba. Lánzalo unos 30 cm sobre una cama o el césped y atrápalo. El giro sobre el eje largo es el flip y el giro plano es el shuvit. Usa un móvil con funda y úsalo bajo tu responsabilidad.</p>
+    <label class="chk">Sensibilidad
+      <select id="sens"><option value="alta">Alta</option><option value="media">Media</option><option value="baja">Baja</option></select>
+    </label>
+    <p class="small">Sujeta el móvil en horizontal, pantalla hacia arriba. No hace falta lanzarlo: dale un giro rápido con la muñeca, o lánzalo bajito sobre una cama. El giro sobre el eje largo es el flip y el giro plano es el shuvit. Usa funda y úsalo bajo tu responsabilidad.</p>
   </footer>
 </div>
 
@@ -133,32 +140,39 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
     render();
   }
 
-  var flying=false,low=0,t0=0,tl=0,roll=0,yaw=0,pit=0,buf=[];
+  var SENS={alta:90,media:140,baja:200};
+  var sens='media';try{sens=localStorage.getItem('fp_sens')||'media'}catch(e){}
+  if(!SENS[sens])sens='media';
+  $('sens').value=sens;
+  $('sens').addEventListener('change',function(e){sens=e.target.value;try{localStorage.setItem('fp_sens',sens)}catch(x){}});
+  var moving=false,tl=0,t0=0,calm=0,roll=0,yaw=0,pit=0,buf=[],cool=0,lastDbg=0;
+  function turns(v,half){var u=Math.abs(v)/(half?180:360);return Math.floor(u+0.62)*(v<0?-1:1)}
   function onMotion(e){
-    var a=e.accelerationIncludingGravity,r=e.rotationRate;
-    if(!a||!r||a.x==null) return;
-    var now=performance.now(); var m=Math.sqrt(a.x*a.x+a.y*a.y+a.z*a.z);
+    var r=e.rotationRate;if(!r)return;
+    var now=performance.now();
     var g=r.gamma||0,al=r.alpha||0,be=r.beta||0;
-    var dt=tl?Math.min(0.05,(now-tl)/1000):0; tl=now;
-    buf.push({g:g*dt,a:al*dt,b:be*dt}); if(buf.length>5) buf.shift();
-    if(!flying){
-      low=m<4?low+1:0;
-      if(low>=3){
-        flying=true;t0=now;roll=yaw=pit=0;
+    var sp=Math.sqrt(g*g+al*al+be*be);
+    var dt=tl?Math.min(0.05,(now-tl)/1000):0;tl=now;
+    if(now-lastDbg>120){lastDbg=now;$('dbg').textContent='Giro ahora: '+Math.round(sp)+' °/s (se activa a partir de '+SENS[sens]+')'}
+    buf.push({g:g*dt,a:al*dt,b:be*dt});if(buf.length>6)buf.shift();
+    if(!moving){
+      if(now<cool)return;
+      if(sp>SENS[sens]){
+        moving=true;t0=now;calm=0;roll=yaw=pit=0;
         buf.forEach(function(x){roll+=x.g;yaw+=x.a;pit+=x.b});
-        setStatus('En el aire...');
+        setStatus('Girando...');
       }
       return;
     }
     roll+=g*dt;yaw+=al*dt;pit+=be*dt;
-    var el=now-t0;
-    if((m>13&&el>130)||el>2500){
-      flying=false;low=0;
-      if(el<=2500&&el>=150){
-        var sign=st.invert?-1:1;
-        var f=Math.round(roll*sign/360), s=Math.round(Math.abs(yaw)/180);
-        land(f,s,Math.abs(pit)>270);
-      } else setStatus('Lanza un poco más alto.','bad');
+    calm=sp<50?calm+dt:0;
+    if(calm>0.15||now-t0>2000){
+      moving=false;cool=now+700;
+      var ar=Math.abs(roll),ay=Math.abs(yaw),ap=Math.abs(pit);
+      if(Math.max(ar,ay,ap)<110){setStatus('Giro demasiado corto. Gira más fuerte.','bad');return;}
+      var sign=st.invert?-1:1;
+      var bail=ap>200&&ap>ar+90&&ap>ay+90;
+      land(turns(roll*sign,false),Math.abs(turns(yaw,true)),bail);
     }
   }
 
@@ -170,7 +184,7 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
       setStatus('Esperando sensores...');
       setTimeout(function(){
         if(!gotData) setStatus('Este dispositivo o este visor no da acceso a los sensores. Toca un truco abajo.','bad');
-        else setStatus('Sensores listos. Lanza, gira y atrapa.');
+        else setStatus('Sensores listos. Gira el móvil con un golpe de muñeca.');
       },1500);
     };
     try{
