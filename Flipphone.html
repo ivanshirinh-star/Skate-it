@@ -54,6 +54,7 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
     <div class="result" id="result"></div>
     <p class="status" id="status">Activa los sensores y gira el móvil.</p>
     <div class="small" id="dbg"></div>
+    <div class="small" id="deg"></div>
   </main>
 
   <footer>
@@ -116,26 +117,60 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
     }catch(e){}
   }
 
+  var AC=null;
+  function ctx(){
+    if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}
+    if(AC&&AC.state==='suspended'){try{AC.resume()}catch(e){}}
+    return AC;
+  }
+  document.addEventListener('pointerdown',ctx);
+  function pop(level){
+    var c=ctx();if(!c)return;
+    try{
+      var t=c.currentTime,n=Math.floor(c.sampleRate*0.12),b=c.createBuffer(1,n,c.sampleRate),d=b.getChannelData(0);
+      for(var i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.exp(-i/(c.sampleRate*0.018));
+      var s=c.createBufferSource();s.buffer=b;
+      var hp=c.createBiquadFilter();hp.type='highpass';hp.frequency.value=1200;
+      var g=c.createGain();g.gain.value=0.9;
+      s.connect(hp);hp.connect(g);g.connect(c.destination);s.start(t);
+      var o=c.createOscillator(),og=c.createGain();
+      o.type='sine';o.frequency.setValueAtTime(220,t);o.frequency.exponentialRampToValueAtTime(70,t+0.12);
+      og.gain.setValueAtTime(0.8,t);og.gain.exponentialRampToValueAtTime(0.001,t+0.16);
+      o.connect(og);og.connect(c.destination);o.start(t);o.stop(t+0.2);
+      var o2=c.createOscillator(),g2=c.createGain();
+      o2.type='triangle';o2.frequency.value=880*(1+0.12*Math.min(level||0,6));
+      g2.gain.setValueAtTime(0.0001,t+0.05);g2.gain.exponentialRampToValueAtTime(0.25,t+0.07);g2.gain.exponentialRampToValueAtTime(0.001,t+0.45);
+      o2.connect(g2);g2.connect(c.destination);o2.start(t+0.05);o2.stop(t+0.5);
+    }catch(e){}
+  }
+  function addPts(p){st.score+=p;if(st.score>st.best){st.best=st.score;try{localStorage.setItem('fp_best',st.best)}catch(e){}}}
+
   function land(f,s,bail){
     var name=bail?'Sin truco':nameFor(f,s);
     $('result').textContent=name;
     animate(f,s);
-    try{navigator.vibrate&&navigator.vibrate(bail||(f===0&&s===0)?[60,40,60]:30)}catch(e){}
-    if(!st.reto){
-      setStatus(f===0&&s===0?'No he visto ningún giro.':'Has hecho un '+name+'.',f===0&&s===0?'bad':'ok');
-      return;
+    if(bail||(f===0&&s===0)){
+      try{navigator.vibrate&&navigator.vibrate([60,40,60])}catch(e){}
+      if(st.reto)st.streak=0;
+      setStatus(bail?'Giro raro. Gira más plano.':'No he visto ningún giro.','bad');
+      render();return;
     }
-    var hit=!bail&&f===st.target.f&&s===st.target.s;
-    if(hit){
+    try{navigator.vibrate&&navigator.vibrate(30)}catch(e){}
+    var cx=Math.abs(f)*2+s+1,T=st.target,p;
+    if(!st.reto){
+      p=cx*5;addPts(p);pop(0);
+      setStatus('Has hecho un '+name+'. +'+p+' puntos.','ok');
+    }else if(f===T.f&&s===T.s){
       st.streak++;
-      var pts=Math.round((Math.abs(f)*2+s+1)*10*(1+(st.streak-1)*0.25));
-      st.score+=pts;
-      if(st.score>st.best){st.best=st.score;try{localStorage.setItem('fp_best',st.best)}catch(e){}}
-      setStatus('¡Clavado! +'+pts+' puntos.','ok');
+      p=Math.round(cx*10*(1+(st.streak-1)*0.25));addPts(p);pop(st.streak);
+      setStatus('¡Clavado! +'+p+' puntos.','ok');
       setTimeout(pickTarget,1400);
+    }else if(Math.abs(f)===Math.abs(T.f)&&s===T.s){
+      st.streak=0;p=cx*5;addPts(p);pop(0);
+      setStatus('Casi: ha salido un '+name+'. +'+p+'. Prueba "Invertir sentido".','bad');
     }else{
-      st.streak=0;
-      setStatus(bail?'Giro raro. Lanza más plano.':'Eso ha sido un '+name+'. Querías '+st.target.n+'.','bad');
+      st.streak=0;p=cx*2;addPts(p);pop(0);
+      setStatus('Eso ha sido un '+name+'. Querías '+T.n+'. +'+p+'.','bad');
     }
     render();
   }
@@ -169,9 +204,10 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
     if(calm>0.15||now-t0>2000){
       moving=false;cool=now+700;
       var ar=Math.abs(roll),ay=Math.abs(yaw),ap=Math.abs(pit);
-      if(Math.max(ar,ay,ap)<110){setStatus('Giro demasiado corto. Gira más fuerte.','bad');return;}
+      if(Math.max(ar,ay,ap)<110){$('deg').textContent='Último giro: '+Math.round(Math.max(ar,ay,ap))+'° (muy corto)';setStatus('Giro demasiado corto. Gira más fuerte.','bad');return;}
       var sign=st.invert?-1:1;
       var bail=ap>200&&ap>ar+90&&ap>ay+90;
+      $('deg').textContent='Último giro: flip '+Math.round(roll*sign)+'°, shuvit '+Math.round(ay)+'°';
       land(turns(roll*sign,false),Math.abs(turns(yaw,true)),bail);
     }
   }
