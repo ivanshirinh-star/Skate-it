@@ -62,6 +62,7 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
       <button class="primary" id="enable">Activar sensores</button>
       <button id="mode" aria-pressed="true">Modo reto</button>
       <button id="next">Otro truco</button>
+      <button id="calbtn">Calibrar giros</button>
     </div>
     <div>
       <h2 style="margin-bottom:8px">Sin sensores: toca un truco</h2>
@@ -71,7 +72,7 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
     <label class="chk">Sensibilidad
       <select id="sens"><option value="alta">Alta</option><option value="media">Media</option><option value="baja">Baja</option></select>
     </label>
-    <p class="small">Sujeta el móvil en horizontal, pantalla hacia arriba. No hace falta lanzarlo: dale un giro rápido con la muñeca, o lánzalo bajito sobre una cama. El giro sobre el eje largo es el flip y el giro plano es el shuvit. Cada giro suma puntos, en cualquier eje. Solo se considera caída boca abajo si la pantalla recibe un toque en el medio segundo siguiente al giro. Entonces pierdes todos los puntos. Usa funda y úsalo bajo tu responsabilidad.</p>
+    <p class="small">Sujeta el móvil en horizontal, pantalla hacia arriba. No hace falta lanzarlo: dale un giro rápido con la muñeca, o lánzalo bajito sobre una cama. El giro sobre el eje largo es el flip y el giro plano es el shuvit. Si los reconoce al revés, pulsa Calibrar giros. Cada giro suma puntos, en cualquier eje. Solo se considera caída boca abajo si la pantalla recibe un toque en el medio segundo siguiente al giro. Entonces pierdes todos los puntos. Usa funda y úsalo bajo tu responsabilidad.</p>
   </footer>
 </div>
 
@@ -215,7 +216,22 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
   if(!SENS[sens])sens='media';
   $('sens').value=sens;
   $('sens').addEventListener('change',function(e){sens=e.target.value;try{localStorage.setItem('fp_sens',sens)}catch(x){}});
+  var ints={alpha:0,beta:0,gamma:0},AX={yaw:'alpha',flip:'gamma',front:'beta'},cal=0,calYaw=null;
+  try{var sv=JSON.parse(localStorage.getItem('fp_axes')||'null');
+    if(sv&&ints.hasOwnProperty(sv.yaw)&&ints.hasOwnProperty(sv.flip)&&ints.hasOwnProperty(sv.front)&&sv.yaw!==sv.flip&&sv.yaw!==sv.front&&sv.flip!==sv.front)AX=sv}catch(e){}
   var moving=false,tl=0,t0=0,calm=0,roll=0,yaw=0,pit=0,buf=[],cool=0,lastDbg=0;
+  function calibrate(){
+    var k=['alpha','beta','gamma'],best=null,m=0;
+    var cand=cal===1?k:k.filter(function(x){return x!==calYaw});
+    cand.forEach(function(x){var v=Math.abs(ints[x]);if(v>m){m=v;best=x}});
+    gesturePts=0;
+    if(!best||m<110){setStatus('Giro demasiado corto. Repítelo más fuerte.','bad');return}
+    if(cal===1){calYaw=best;cal=2;setStatus('Shuvit guardado. Ahora haz un kickflip: gira el móvil sobre su lado largo, como rodándolo.');return}
+    AX={yaw:calYaw,flip:best,front:cand.filter(function(x){return x!==best})[0]};
+    cal=0;try{localStorage.setItem('fp_axes',JSON.stringify(AX))}catch(e){}
+    $('calbtn').textContent='Calibrar giros';
+    setStatus('¡Calibrado! Ya reconozco tu shuvit y tu kickflip.','ok');
+  }
   function turns(v,half){var u=Math.abs(v)/(half?180:360);return Math.floor(u+0.62)*(v<0?-1:1)}
   function onMotion(e){
     var r=e.rotationRate;if(!r)return;
@@ -228,20 +244,22 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
     if(!moving){
       if(now<cool)return;
       if(sp>SENS[sens]){
-        moving=true;t0=now;calm=0;roll=yaw=pit=0;pathDeg=0;gesturePts=0;dead=false;
-        buf.forEach(function(x){roll+=x.g;yaw+=x.a;pit+=x.b});
+        moving=true;t0=now;calm=0;ints.alpha=ints.beta=ints.gamma=0;pathDeg=0;gesturePts=0;dead=false;
+        buf.forEach(function(x){ints.gamma+=x.g;ints.alpha+=x.a;ints.beta+=x.b});
         setStatus('Girando...');
       }
       return;
     }
-    roll+=g*dt;yaw+=al*dt;pit+=be*dt;
+    ints.gamma+=g*dt;ints.alpha+=al*dt;ints.beta+=be*dt;
     pathDeg+=sp*dt;
-    while(pathDeg>=30){pathDeg-=30;if(!dead){gesturePts++;addPts(1);tick();render()}}
+    while(pathDeg>=30){pathDeg-=30;if(!dead&&!cal){gesturePts++;addPts(1);tick();render()}}
     calm=sp<50?calm+dt:0;
     if(calm>0.15||now-t0>2000){
       moving=false;cool=now+700;
       lastEnd=now;
       if(dead){dead=false;gesturePts=0;return}
+      if(cal){calibrate();return}
+      roll=ints[AX.flip];yaw=ints[AX.yaw];pit=ints[AX.front];
       var ar=Math.abs(roll),ay=Math.abs(yaw),ap=Math.abs(pit);
       if(Math.max(ar,ay,ap)<110){
         $('deg').textContent='Último giro: '+Math.round(Math.max(ar,ay,ap))+'° (muy corto)';
@@ -257,7 +275,7 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
 
   /* La palma toca la pantalla en el medio segundo siguiente al giro: pierdes los puntos. */
   function palm(ev){
-    if(!st.armed)return;
+    if(!st.armed||cal)return;
     var now=performance.now();
     var inGesture=moving&&now-t0>150&&calm>0,justEnded=now-lastEnd<500;
     if(!inGesture&&!justEnded)return;
@@ -290,6 +308,11 @@ h2{margin:0;font-size:15px;letter-spacing:.18em;text-transform:uppercase}
     }catch(e){setStatus('Sensores no disponibles. Toca un truco abajo.','bad')}
   });
 
+  $('calbtn').addEventListener('click',function(){
+    if(!st.armed){setStatus('Primero pulsa Activar sensores.','bad');return}
+    cal=1;calYaw=null;$('calbtn').textContent='Calibrando...';
+    setStatus('Calibración: haz un shuvit, un giro plano con la pantalla hacia arriba, como una peonza.');
+  });
   var chips=$('chips');
   TRICKS.forEach(function(t){
     var b=document.createElement('button');b.type='button';b.textContent=t.n;
